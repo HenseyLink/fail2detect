@@ -154,8 +154,10 @@ _bridge_exit_hosts() {   # [exclude_profile_uuid]
     local excl="${1:-}" hosts profs
     hosts=$(rw_api GET /api/hosts) || return 1
     profs=$(rw_api GET /api/config-profiles) || return 1
-    jq -rn --argjson h "$hosts" --argjson p "$profs" --arg ex "$excl" '
-        ($p.response.configProfiles // []) as $ps
+    # читаем через stdin (jq -rs), а не --argjson: профили с правилами RIPE бывают > 128 КБ
+    printf '%s\n%s\n' "$hosts" "$profs" | jq -rs --arg ex "$excl" '
+        .[0] as $h | .[1] as $p
+        | ($p.response.configProfiles // []) as $ps
         | ($h.response // [])[]
         | select(((.tags // []) | index("F2D_AUTO")) | not)
         | select(.isDisabled != true)
