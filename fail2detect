@@ -9,7 +9,7 @@ F2D_BIN="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]
 F2D_HOME="$(cd "$(dirname "$F2D_BIN")" && pwd)"
 F2D_SHARE="$F2D_HOME"
 
-for _m in common detect firewall jail transport certs dns site web remnawave balancer rurules installer remove backup panel setup ipquality geocheck speedtest bench censorcheck update; do
+for _m in common detect firewall jail transport certs dns site web remnawave balancer bridge rurules installer remove backup panel setup ipquality geocheck speedtest bench censorcheck update; do
     # shellcheck disable=SC1090
     source "$F2D_HOME/lib/$_m.sh" || { echo "fail2detect: нет модуля lib/$_m.sh" >&2; exit 1; }
 done
@@ -78,6 +78,8 @@ ${C_BOLD}Нода Remnawave${C_RESET}
                             JSON inbound'а для ручной вставки в профиль
   node core [both|xray|mihomo|status] [--profile ИМЯ|№ … | --all]
                             ядро клиентов для нод: Xray + Mihomo (оба сразу), только Xray или только Mihomo
+  node bridge [set|off|status]
+                            мост (каскад): направить трафик ноды через outbound и юзера на другую ноду из панели
   node api-port <порт>      сменить NODE_PORT (API ноды, по умолчанию 2222)
   node api-redirect [80|443|80,443|off|status] [--panel-port 80|443|2222]
                             редирект портов 80/443 → NODE_PORT только для IP панели (если хостер
@@ -325,6 +327,7 @@ menu_node() {
         menu_item 9 "Российский трафик: обход в подписке / блок на нодах"
         menu_item 10 "Ядро клиентов: Xray / Mihomo / оба сразу"
         menu_item 11 "Обход блокировки порта API ноды (2222) через 80/443"
+        menu_item 12 "Мост (каскад): трафик ноды через outbound и юзера на другую ноду"
         menu_item 0 "Назад"
         ask "Выбор" ""
         case "$REPLY" in
@@ -360,6 +363,7 @@ menu_node() {
                     1) node_core both;; 2) node_core xray;; 3) node_core mihomo;;
                 esac;;
             11) node_api_redirect;;
+            12) node_bridge;;
             0|q|"") return;;
         esac
         pause
@@ -544,11 +548,12 @@ main() {
                         inbound-json) node_inbound_json "${2:-}" "${3:-443}" "${4:-}" "${5:-}";;
                         port) node_port_change "${2:?порт}" "${3:-}";;
                         core) shift; node_core "$@";;
+                        bridge) shift; node_bridge "$@";;
                         api-port) node_api_port_change "${2:?порт}";;
                         api-redirect|redirect) shift; node_api_redirect "$@";;
                         inbounds) rw_show_inbounds;;
                         logs) node_logs_enable;;
-                        *) die "node add|transport|add-transport|core|panel-ip|ru-traffic|port|prepare|inbound-json|api-port|api-redirect|inbounds|logs";;
+                        *) die "node add|transport|add-transport|core|bridge|panel-ip|ru-traffic|port|prepare|inbound-json|api-port|api-redirect|inbounds|logs";;
                     esac;;
         balancer|bal) balancer_cli "${1:-status}";;
         dns)        dns_cli "$@";;

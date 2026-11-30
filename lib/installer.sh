@@ -442,8 +442,9 @@ node_install_state() {   # -> none | unfinished | installed
 #   fail2detect install node --panel-ip IP --secret KEY --transports t:p[,t:p…] [--domain D] [--target host:port]
 install_node() {
     require_root; ensure_deps; ensure_dirs; require_docker; load_config
-    local panel_ip="" secret="" napi=2222 targ="" mode=""
+    local panel_ip="" secret="" napi=2222 targ="" mode="" bridge_force=no
     T_DOMAIN=""; T_TARGET=""; T_OBFS=""; T_LIST=()
+    BRIDGE_OUTBOUND_JSON=""; BRIDGE_SUMMARY=""
     local one_t="" one_p=""
     while (($#)); do
         case "$1" in
@@ -453,6 +454,7 @@ install_node() {
             --obfs) T_OBFS="$2"; shift;; --node-port) napi="$2"; shift;;
             --core) core_valid "${2:-}" || die "--core both|xray|mihomo"; NODE_CORE="$2"; NODE_CORE_SET=1; shift;;
             --ru) NODE_RU_POLICY="$2"; NODE_RU_POLICY_SET=1; shift;; --ru-ripe) NODE_RU_RIPE=yes;;
+            --bridge) bridge_force=yes;;
             *) die "Неизвестный параметр: $1";;
         esac; shift
     done
@@ -496,6 +498,7 @@ install_node() {
         ask_transports
         ask_client_core
         ask_ru_policy "$cc"
+        ask_bridge_params "$name" "$bridge_force" || return 1
         ph=$(sed -E 's#^https?://([^/:]+).*#\1#' <<<"$RW_API_URL")
         panel_ip=$(getent ahostsv4 "$ph" 2>/dev/null | awk 'NR==1{print $1}')
         [[ "$ph" == 127.0.0.1 ]] && panel_ip=127.0.0.1
@@ -563,6 +566,8 @@ node_add() {   # [address]
     ASK_PORT_NOCHECK=1 ask_transports
     ask_client_core
     ask_ru_policy "$cc"
+    BRIDGE_OUTBOUND_JSON=""; BRIDGE_SUMMARY=""
+    ask_bridge_params "$name" || return 1
     node_add_api "$name" "$addr" "$cc" "${T_DOMAIN:-$addr}" || return 1
     title "Дальше — на сервере ноды"
     echo "  bash <(curl -fsSL ${F2D_RAW_URL}/install.sh)"
@@ -616,6 +621,7 @@ node_add_api() {   # name address country host_address
     while IFS=$'\t' read -r tag u; do uuid_of[$tag]="$u"; done < <(jq -r '.response.inbounds[] | [.tag, .uuid] | @tsv' <<<"$r")
     local all; all=$(jq -c '[.response.inbounds[].uuid]' <<<"$r")
     ok "Профиль f2d-$name: $(for t in "${T_LIST[@]}"; do printf '%s %s/%s  ' "$(transport_label "$t")" "${T_PORTS[$t]}" "$(transport_l4 "$t")"; done)"
+    [[ -n "${BRIDGE_SUMMARY:-}" ]] && ok "Мост (outbound BRIDGE): трафик → ${BRIDGE_SUMMARY}"
 
     r=$(rw_api POST /api/nodes "$(jq -n --arg n "$name" --arg a "$addr" --arg cc "$cc" --arg p "$puuid" --argjson i "$all" \
         '{name:$n, address:$a, port:2222, countryCode:$cc, isTrafficTrackingActive:false, configProfile:{activeConfigProfileUuid:$p, activeInbounds:$i}}')")

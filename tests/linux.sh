@@ -21,7 +21,7 @@ check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; el
 section() { printf '\n== %s\n' "$1"; }
 
 # shellcheck source=/dev/null
-for m in common detect firewall jail transport certs site web dns remnawave balancer rurules installer remove backup panel setup ipquality geocheck update speedtest bench censorcheck; do source "$ROOT/lib/$m.sh"; done
+for m in common detect firewall jail transport certs site web dns remnawave balancer bridge rurules installer remove backup panel setup ipquality geocheck update speedtest bench censorcheck; do source "$ROOT/lib/$m.sh"; done
 load_config
 GEO_LOOKUP=no
 
@@ -71,6 +71,26 @@ for t in "${TRANSPORTS[@]}"; do
 done
 [[ "$(transport_l4 hysteria2)" == udp && "$(transport_l4 xhttp-tls)" == tcp ]] && pass "l4 tcp/udp" || fail "l4 tcp/udp"
 k=$(x25519_keys); [[ ${#k} -eq 87 ]] && pass "x25519: два ключа по 43 символа" || fail "x25519" "$k"
+[[ "$(x25519_pubkey "${k% *}")" == "${k#* }" ]] && pass "x25519_pubkey: publicKey вычисляется из privateKey" || fail "x25519_pubkey"
+# мост (каскад между нодами через outbound BRIDGE и юзера панели)
+_b_inb=$(inbound_build tcp-reality EXIT_R 443 exit.example.com "" "" "${k% *}" "aabbccdd")
+_b_ob=$(bridge_outbound_build "$_b_inb" "198.51.100.10" 443 "11111111-2222-3333-4444-555555555555")
+[[ "$(jq -r '[.tag, .protocol, .settings.vnext[0].address, (.settings.vnext[0].port|tostring), .settings.vnext[0].users[0].id, .settings.vnext[0].users[0].flow, .streamSettings.network, .streamSettings.security, .streamSettings.realitySettings.publicKey, .streamSettings.realitySettings.shortId, .streamSettings.realitySettings.serverName] | join("|")' <<<"$_b_ob")" \
+    == "BRIDGE|vless|198.51.100.10|443|11111111-2222-3333-4444-555555555555|xtls-rprx-vision|tcp|reality|${k#* }|aabbccdd|exit.example.com" ]] \
+    && pass "мост: VLESS TCP Reality outbound собирается с publicKey и vision" || fail "bridge tcp-reality" "$_b_ob"
+_b_xh=$(inbound_build xhttp-tls EXIT_X 2083 xh.example.com "" "/secret")
+_b_ob2=$(bridge_outbound_build "$_b_xh" "xh.example.com" 2083 "11111111-2222-3333-4444-555555555555")
+[[ "$(jq -r '[.streamSettings.network, .streamSettings.security, .streamSettings.xhttpSettings.path, (.settings.vnext[0].users[0].flow // "none")] | join("|")' <<<"$_b_ob2")" == "xhttp|tls|/secret|none" ]] \
+    && pass "мост: VLESS XHTTP TLS outbound без flow" || fail "bridge xhttp-tls" "$_b_ob2"
+_b_cfg=$(BRIDGE_OUTBOUND_JSON="$_b_ob" NODE_RU_POLICY=off profile_config "$_b_inb")
+[[ "$(jq -r '.outbounds[-1].tag + "|" + .routing.rules[-1].outboundTag + "|" + (.routing.rules[0].outboundTag)' <<<"$_b_cfg")" == "BRIDGE|BRIDGE|BLOCK" ]] \
+    && pass "мост: profile_config добавляет BRIDGE последним правилом после BLOCK" || fail "bridge profile_config" "$_b_cfg"
+[[ "$(bridge_target_of_config "$_b_cfg")" == *"198.51.100.10:443"* ]] \
+    && pass "мост: bridge_target_of_config показывает цель" || fail "bridge_target_of_config"
+_b_clean=$(bridge_remove_from_config "$_b_cfg")
+[[ -z "$(bridge_target_of_config "$_b_clean")" && "$(jq '[.routing.rules[] | select(.outboundTag == "BRIDGE")] | length' <<<"$_b_clean")" == 0 ]] \
+    && pass "мост: bridge_remove_from_config убирает outbound и правило" || fail "bridge_remove_from_config" "$_b_clean"
+unset _b_inb _b_ob _b_xh _b_ob2 _b_cfg _b_clean
 inb=$(inbound_build tcp-reality T 443 "" "www.microsoft.com:443")
 [[ "$(jq -r '.streamSettings.realitySettings | .target + " " + .serverNames[0] + " " + (.xver|tostring)' <<<"$inb")" == "www.microsoft.com:443 www.microsoft.com null" ]] \
     && pass "Reality с чужим target (без xver)" || fail "Reality с чужим target" "$(jq -c .streamSettings.realitySettings <<<"$inb")"
@@ -366,9 +386,13 @@ config_set PUBLIC_UDP "51820"; config_set NODE_XRAY_PORTS "443/tcp 443/udp 40001
 [[ "$(printf '%s\n' 443 80 81 82 22 | _port_ranges)|$(echo "1000-2000 1500-2500 2501,443" | _port_ranges)" == "22,80-82,443|443,1000-2501" ]] \
     && pass "порты — одной строкой, подряд идущие и пересечения сливаются" || fail "_port_ranges"
 # блок-листы пересекаются (/24 в одном, /28 внутри неё в другом) — nft: «conflicting intervals»
-m=$(printf '%s\n' 1.2.3.0/24 1.2.3.16/28 1.2.3.5 5.6.7.8 5.6.7.9 10.0.0.5/24 10.0.1.0/24 109.124.95.224/30 109.124.95.228/30 192.168.0.0/23 192.168.2.0/24 | _cidr4_merge | tr '\n' ' ')
+m=$(printf '%s\n' 1.2.3.0/24 1.2.3.16/28 1.2.3.5 5.6.7.8 5.6.7.9 10.0.0.5/24 10.0.1.0/24 109.124.95.224/30 109.124.95.228/30 192.168.0.0/23 192.168.2.0/24 82.162.256.0/24 | _cidr4_merge | tr '\n' ' ')
 [[ "$m" == "1.2.3.0/24 5.6.7.8/31 10.0.0.0/23 109.124.95.224/29 192.168.0.0-192.168.2.255 " ]] \
     && pass "блок-листы: вложенные и смежные сети сливаются, биты хоста обнуляются" || fail "_cidr4_merge" "$m"
+m2=$(tr ' ' '\n' <<<"$m" | _cidr4_merge | tr '\n' ' ')
+[[ "$m2" == "$m" ]] && pass "блок-листы: повторный прогон _cidr4_merge сохраняет диапазоны a-b" || fail "_cidr4_merge повтор" "$m2"
+fw_render | grep -q 'set block4   { type ipv4_addr; flags interval; }' \
+    && pass "block4 без auto-merge (интервалы уже слиты _cidr4_merge)" || fail "block4 auto-merge"
 config_set NODE_XRAY_PORTS "$xp_save"; config_set PUBLIC_UDP "$pu_save"; load_config; unset udp_out xp_save pu_save
 
 section "Вопросы и e-mail для сертификата"

@@ -105,14 +105,30 @@ _port_ranges() {
 # «conflicting intervals specified» / «File exists», и правила не применяются.
 # Вложенные и смежные сети сливаются; результат — адрес, CIDR или «a-b».
 _cidr4_merge() {
-    awk -F/ '
-        function ip2n(s,   o) { split(s, o, "."); return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4] }
-        $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {
-            len = (NF > 1 && $2 ~ /^[0-9]+$/) ? $2 + 0 : 32
-            if (len > 32) next
-            size = 2 ^ (32 - len); lo = ip2n($1); lo -= lo % size
+    awk '
+        function ip2n(s,   o, i) {
+            if (split(s, o, ".") != 4) return -1
+            for (i = 1; i <= 4; i++) if (o[i] !~ /^[0-9]+$/ || o[i] + 0 > 255) return -1
+            return ((o[1] * 256 + o[2]) * 256 + o[3]) * 256 + o[4]
+        }
+        {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+            if ($0 == "") next
+            if (index($0, "-") > 0) {
+                split($0, p, "-")
+                lo = ip2n(p[1]); hi = ip2n(p[2])
+                if (lo < 0 || hi < 0) next
+                if (hi < lo) { t = lo; lo = hi; hi = t }
+                printf "%.0f %.0f\n", lo, hi
+                next
+            }
+            n = split($0, p, "/")
+            lo = ip2n(p[1]); if (lo < 0) next
+            len = (n > 1 && p[2] ~ /^[0-9]+$/) ? p[2] + 0 : 32
+            if (len < 0 || len > 32) next
+            size = 2 ^ (32 - len); lo -= lo % size
             printf "%.0f %.0f\n", lo, lo + size - 1
-        }' | sort -n -k1,1 -k2,2 | awk '
+        }' | LC_ALL=C sort -n -k1,1 -k2,2 | awk '
         function n2ip(n) { return sprintf("%d.%d.%d.%d", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256) }
         function emit(a, b,   size, len) {
             if (a == b) { print n2ip(a); return }
@@ -121,9 +137,12 @@ _cidr4_merge() {
             if (size == 1 && a % (b - a + 1) == 0) print n2ip(a) "/" len
             else print n2ip(a) "-" n2ip(b)
         }
-        NR == 1 { a = $1; b = $2; next }
-        $1 <= b + 1 { if ($2 > b) b = $2; next }
-        { emit(a, b); a = $1; b = $2 }
+        NR == 1 { a = $1 + 0; b = $2 + 0; next }
+        {
+            s = $1 + 0; e = $2 + 0
+            if (s <= b + 1) { if (e > b) b = e; next }
+            emit(a, b); a = s; b = e
+        }
         END { if (NR) emit(a, b) }'
 }
 
@@ -175,7 +194,7 @@ table inet $F2D_NFT_TABLE {
     set panel6   { type ipv6_addr; flags interval; auto-merge;$(_elements "$panel6") }
     set banned4  { type ipv4_addr; flags dynamic, timeout; }
     set banned6  { type ipv6_addr; flags dynamic, timeout; }
-    set block4   { type ipv4_addr; flags interval; auto-merge; }
+    set block4   { type ipv4_addr; flags interval; }
     set block6   { type ipv6_addr; flags interval; auto-merge; }
     set pub_tcp  { type inet_service; flags interval;$(_elements "$tcp") }
     set pub_udp  { type inet_service; flags interval;$(_elements "$udp") }
@@ -306,7 +325,7 @@ fw_render_elements() {
         [[ -s "$F2D_STATE_DIR/blocklist$f.txt" ]] || continue
         # пачками по 500 элементов; IPv4 — без пересечений (файл мог остаться от
         # прежней версии, где сети разных списков не сливались)
-        { if [[ $f == 4 ]]; then _cidr4_merge < "$F2D_STATE_DIR/blocklist4.txt"; else cat "$F2D_STATE_DIR/blocklist6.txt"; fi; } \
+        { if [[ $f == 4 ]]; then _cidr4_merge < "$F2D_STATE_DIR/blocklist4.txt"; else sort -u "$F2D_STATE_DIR/blocklist6.txt"; fi; } \
         | awk -v tb="$F2D_NFT_TABLE" -v f="$f" '
             { buf = buf (n ? ", " : "") $1; n++ }
             n==500 { printf "add element inet %s block%s { %s }\n", tb, f, buf; buf=""; n=0 }

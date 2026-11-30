@@ -102,6 +102,17 @@ x25519_keys() {
     echo "$priv $pub"
 }
 
+# получить publicKey (base64url без '=') из privateKey Reality
+x25519_pubkey() {   # privateKey
+    local b64
+    b64=$(printf '%s' "$1" | tr -- '-_' '+/' | tr -d '\r\n ')
+    case $(( ${#b64} % 4 )) in 2) b64+="==";; 3) b64+="=";; esac
+    { printf '\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x6e\x04\x22\x04\x20'
+      printf '%s' "$b64" | base64 -d 2>/dev/null; } \
+        | openssl pkey -inform DER -pubout -outform DER 2>/dev/null \
+        | tail -c 32 | base64 | tr '+/' '-_' | tr -d '=\n'
+}
+
 # inbound_build transport tag port domain [target] [path] [privkey] [shortid] [obfs]
 #   target  — куда Reality отдаёт чужих (по умолчанию свой nginx)
 #   path    — XHTTP path или gRPC serviceName
@@ -207,6 +218,10 @@ profile_config() {   # inbound_json или [inbound, …]
     # российский трафик — по выбору при установке (rurules.sh)
     if [[ "${NODE_RU_POLICY:-off}" != off ]] && declare -F ru_rules_for_profile >/dev/null; then
         cfg=$(ru_apply_to_config "$cfg" "$(ru_rules_for_profile)") || return 1
+    fi
+    # мост (каскад на другую ноду из панели) — по выбору при установке (bridge.sh)
+    if [[ -n "${BRIDGE_OUTBOUND_JSON:-}" ]] && declare -F bridge_apply_to_config >/dev/null; then
+        cfg=$(bridge_apply_to_config "$cfg" "$BRIDGE_OUTBOUND_JSON") || return 1
     fi
     jq . <<<"$cfg"
 }
