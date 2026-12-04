@@ -9,7 +9,7 @@ F2D_BIN="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || echo "${BASH_SOURCE[0]
 F2D_HOME="$(cd "$(dirname "$F2D_BIN")" && pwd)"
 F2D_SHARE="$F2D_HOME"
 
-for _m in common detect firewall jail transport certs dns site web remnawave balancer bridge rurules installer remove backup panel setup ipquality geocheck speedtest bench censorcheck update; do
+for _m in common detect firewall jail transport certs dns site web remnawave balancer bridge resprules rurules installer remove backup panel setup ipquality geocheck speedtest bench censorcheck update; do
     # shellcheck disable=SC1090
     source "$F2D_HOME/lib/$_m.sh" || { echo "fail2detect: нет модуля lib/$_m.sh" >&2; exit 1; }
 done
@@ -59,10 +59,15 @@ ${C_BOLD}Фаервол${C_RESET}
   port open|close <порт> [tcp|udp]
   blocklist update          обновить блок-листы сканеров
 
-${C_BOLD}Jail'ы${C_RESET}
+${C_BOLD}Jail'ы и правила ответов${C_RESET}
   jail status
   jail enable|disable <имя>
   jail test <имя> [файл|строка]   проверить регулярки на логах
+  response-rules|rr status        правила ответов подписки и лимит устройств HWID
+  response-rules|rr apply [anti-resell|happ-only|balanced|paranoid]
+                                  применить шаблон правил ответов (защита от слива и spoof)
+  response-rules|rr hwid [N|off]  включить/изменить лимит устройств HWID на подписку
+  response-rules|rr add|show|rollback|clear
 
 ${C_BOLD}Нода Remnawave${C_RESET}
   node add                  создать ноду в панели (профиль + хост + squad), выдаст команду для ноды
@@ -225,7 +230,7 @@ EOF
     bans=$(awk -F'\t' -v t="$(now)" '$1!="" && ($2==0 || $2>t)' "$F2D_BANS_DB" 2>/dev/null | wc -l)
     local d="${C_RED}остановлен${C_RESET}"; systemctl is-active --quiet fail2detect 2>/dev/null && d="${C_GREEN}работает${C_RESET}"
     printf '  Роль: %s%s%s · Демон: %s · Баны: %s%s%s\n' "$C_WHITE" "$(server_role)" "$C_RESET" "$d" "$C_RED" "$bans" "$C_RESET"
-    [[ -n "${F2D_NEW_VERSION:-}" ]] && printf '  %s↑ Доступен fail2detect %s — пункт 9 «Обновления»%s\n' "$C_YELLOW" "$F2D_NEW_VERSION" "$C_RESET"
+    [[ -n "${F2D_NEW_VERSION:-}" ]] && printf '  %s↑ Доступен fail2detect %s — пункт 5 «Обновления»%s\n' "$C_YELLOW" "$F2D_NEW_VERSION" "$C_RESET"
     hr 62
 }
 
@@ -432,6 +437,30 @@ menu_install() {
     pause
 }
 
+menu_security() {
+    while true; do
+        banner
+        echo "  ${C_BOLD}Безопасность${C_RESET}"
+        menu_item 1 "Мастер настройки защиты (setup)"
+        menu_item 2 "Аудит безопасности (doctor)"
+        menu_item 3 "Баны и журнал аудита"
+        menu_item 4 "Фаервол и порты"
+        menu_item 5 "Jail'ы (правила банов)"
+        menu_item 6 "Правила ответов подписки (защита от слива и перепродажи)"
+        menu_item 0 "Назад"
+        ask "Выбор" ""
+        case "$REPLY" in
+            1) setup_wizard; pause;;
+            2) doctor; pause;;
+            3) menu_bans;;
+            4) menu_fw;;
+            5) menu_jails;;
+            6) rr_menu;;
+            0|q|"") return;;
+        esac
+    done
+}
+
 menu_main() {
     require_root
     F2D_NEW_VERSION=$(f2d_update_available) || F2D_NEW_VERSION=""
@@ -442,29 +471,21 @@ menu_main() {
     fi
     while true; do
         banner
-        menu_item 1 "Мастер настройки защиты"
-        menu_item 2 "Аудит безопасности (doctor)"
-        menu_item 3 "Баны и журнал аудита"
-        menu_item 4 "Фаервол и порты"
-        menu_item 5 "Jail'ы (правила банов)"
-        menu_item 6 "Нода: транспорт, порт, inbound'ы"
-        menu_item 7 "Тесты: GeoCheck, IPQuality, Speedtest, CensorCheck, бенчмарк"
-        menu_item 8 "Установка панели / ноды / подписки"
-        menu_item 9 "Обновления: fail2detect и Remnawave$([[ -n "${F2D_NEW_VERSION:-}" ]] && echo " ${C_YELLOW}(есть $F2D_NEW_VERSION)${C_RESET}")"
-        menu_item 10 "Резервные копии и перенос панели"
+        menu_item 1 "Безопасность: мастер, аудит, баны, фаервол, jail'ы, правила ответов"
+        menu_item 2 "Нода: транспорт, порт, inbound'ы, мост, ядро"
+        menu_item 3 "Тесты: GeoCheck, IPQuality, Speedtest, CensorCheck, бенчмарк"
+        menu_item 4 "Установка панели / ноды / подписки"
+        menu_item 5 "Обновления: fail2detect и Remnawave$([[ -n "${F2D_NEW_VERSION:-}" ]] && echo " ${C_YELLOW}(есть $F2D_NEW_VERSION)${C_RESET}")"
+        menu_item 6 "Резервные копии и перенос панели"
         menu_item 0 "Выход"
         ask "Выбор" ""
         case "$REPLY" in
-            1) setup_wizard; pause;;
-            2) doctor; pause;;
-            3) menu_bans;;
-            4) menu_fw;;
-            5) menu_jails;;
-            6) menu_node;;
-            7) menu_tests;;
-            8) menu_install;;
-            9) menu_updates;;
-            10) menu_backup;;
+            1) menu_security;;
+            2) menu_node;;
+            3) menu_tests;;
+            4) menu_install;;
+            5) menu_updates;;
+            6) menu_backup;;
             0|q) exit 0;;
         esac
     done
@@ -556,6 +577,7 @@ main() {
                         *) die "node add|transport|add-transport|core|bridge|panel-ip|ru-traffic|port|prepare|inbound-json|api-port|api-redirect|inbounds|logs";;
                     esac;;
         balancer|bal) balancer_cli "${1:-status}";;
+        response-rules|rr) rr_cli "$@";;
         dns)        dns_cli "$@";;
         bench|benchmark) bench_run "$@";;
         detect|whoami) rw_detect_report;;

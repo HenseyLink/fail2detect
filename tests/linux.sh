@@ -21,7 +21,7 @@ check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; el
 section() { printf '\n== %s\n' "$1"; }
 
 # shellcheck source=/dev/null
-for m in common detect firewall jail transport certs site web dns remnawave balancer bridge rurules installer remove backup panel setup ipquality geocheck update speedtest bench censorcheck; do source "$ROOT/lib/$m.sh"; done
+for m in common detect firewall jail transport certs site web dns remnawave balancer bridge resprules rurules installer remove backup panel setup ipquality geocheck update speedtest bench censorcheck; do source "$ROOT/lib/$m.sh"; done
 load_config
 GEO_LOOKUP=no
 
@@ -1190,6 +1190,25 @@ rtrap=$(trap -p RETURN)
 section "CLI"
 check "fail2detect --help" "$ROOT/fail2detect" --help
 [[ "$("$ROOT/fail2detect" version)" == "fail2detect $F2D_VERSION" ]] && pass "fail2detect version" || fail "fail2detect version"
+
+section "Правила ответов подписки (anti-resell)"
+for _rp in "${RR_PRESETS[@]}"; do
+    _rj=$(rr_preset_json "$_rp")
+    [[ "$(jq -r '[.version, (.settings.disableSubscriptionAccessByPath|tostring), (.rules|length > 0|tostring)] | join("|")' <<<"$_rj")" == "1|true|true" ]] \
+        && pass "шаблон $_rp: валидный JSON, disableSubscriptionAccessByPath=true" || fail "rr $_rp" "$_rj"
+done
+_ar=$(rr_preset_json anti-resell)
+[[ "$(jq -r '.rules[-1].responseType' <<<"$_ar")" == "SOCKET_DROP" ]] \
+    && jq -e '.rules[] | select(.name | contains("Happ")) | .conditions | map(.headerName) | index("x-hwid") and index("x-device-os") and index("x-ver-os") and index("x-device-model")' >/dev/null <<<"$_ar" \
+    && jq -e '.rules[] | select(.name | contains("emulators")) | .conditions[0].value | contains("sdk_g?phone")' >/dev/null <<<"$_ar" \
+    && pass "anti-resell: строгий HWID + блок эмуляторов (sdk_gphone) + Default Deny SOCKET_DROP" || fail "anti-resell"
+_pr=$(rr_preset_json paranoid)
+[[ "$(jq '[.rules[] | select(.responseType == "BROWSER")] | length' <<<"$_pr")" == 0 ]] \
+    && pass "paranoid: браузеры не пропускаются" || fail "paranoid"
+_cu=$(rr_add_custom_rule_to_json "$_ar" "Block Evil" "user-agent" "CONTAINS" "evil" "SOCKET_DROP")
+[[ "$(jq -r '.rules[0].name + "|" + .rules[-1].responseType' <<<"$_cu")" == "Block Evil|SOCKET_DROP" ]] \
+    && pass "кастомное правило добавляется в начало списка выше Default Deny" || fail "rr_add_custom_rule_to_json"
+unset _rp _rj _ar _pr _cu
 
 # ---------------------------------------------------------------- nftables
 if [[ $EUID -ne 0 ]] || ! command -v nft >/dev/null; then
