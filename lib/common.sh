@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # fail2detect — общие функции: цвета, вывод, конфиг, зависимости.
 
-F2D_VERSION="1.2.5"
+F2D_VERSION="1.2.6"
 F2D_REPO="${F2D_REPO:-HenseyLink/fail2detect}"
 F2D_GITLAB_REPO="${F2D_GITLAB_REPO:-melodiceo/fail2detect}"
 F2D_RAW_URL="${F2D_RAW_URL:-https://gitlab.com/${F2D_GITLAB_REPO}/-/raw/main}"

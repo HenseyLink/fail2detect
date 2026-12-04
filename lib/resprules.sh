@@ -48,32 +48,32 @@ rr_preset_json() {
         };
         def rule_drop_bots: {
             name: "F2D: Drop scrapers and CLI",
-            description: "Блок curl, wget, python, go-http, okhttp, парсеров и скриптов",
+            description: "Блок curl, wget, python, go-http, okhttp, парсеров и самописных клиентов (remna/gate/sync/parser/reverse)",
             enabled: true,
             operator: "OR",
             conditions: [
-                cond("user-agent"; "REGEX"; "(curl|wget|python|requests|aiohttp|httpx|go-http-client|axios|node-fetch|undici|okhttp|scrapy|postman|insomnia|httpie|libwww|lwp-|php/|ruby|java/|powershell|aria2|bot|spider|crawler|headless|selenium|puppeteer|playwright)")
+                cond("user-agent"; "REGEX"; "(curl|wget|python|requests|aiohttp|httpx|go-http-client|axios|node-fetch|undici|okhttp|scrapy|scrape|postman|insomnia|httpie|libwww|lwp-|php/|ruby|java/|powershell|aria2|bot|spider|crawler|headless|selenium|puppeteer|playwright|remnawave|remna|gate|sync|parser|reverse|resell|fetcher|collector)")
             ],
             responseType: "SOCKET_DROP"
         };
         def rule_drop_fake_hwid: {
             name: "F2D: Drop spoofed HWID",
-            description: "Блок поддельных/заглушечных x-hwid (test, spoof, 000000, 123456, null)",
+            description: "Блок поддельных/заглушечных x-hwid (test, spoof, remna, gate, sync, parser, reverse, 000000)",
             enabled: true,
             operator: "OR",
             conditions: [
-                cond("x-hwid"; "REGEX"; "^(0+|1+|123456.*|test.*|fake.*|spoof.*|null|none|undefined|unknown|default|admin|resell.*)$"),
+                cond("x-hwid"; "REGEX"; "(^(0+|1+|123456.*|test.*|fake.*|spoof.*|null|none|undefined|unknown|default|admin|resell.*)$|remnawave|remna|gate|sync|parser|reverse)"),
                 cond("x-hwid"; "REGEX"; "^.{1,7}$")
             ],
             responseType: "SOCKET_DROP"
         };
         def rule_drop_fake_model: {
             name: "F2D: Drop emulators and spoof models",
-            description: "Блок эмуляторов (sdk_gphone, Android SDK, BlueStacks, Waydroid), VM (QEMU/VMware/VBox) и заглушек в x-device-model",
+            description: "Блок эмуляторов (sdk_gphone, Android SDK, BlueStacks, Waydroid), VM (QEMU/VMware/VBox) и spoof-моделей",
             enabled: true,
             operator: "OR",
             conditions: [
-                cond("x-device-model"; "REGEX"; "(sdk_g?phone|google_sdk|android sdk|emulator|aosp on|ranchu|goldfish|cuttlefish|genymotion|bluestacks|ldplayer|memu|nox|waydroid|vmware|virtualbox|vbox|qemu|kvm|bochs|hyper-v|virtual machine|standard pc|docker|container|generic|unknown|default|null|none|undefined|test|fake|spoof|localhost)")
+                cond("x-device-model"; "REGEX"; "(sdk_g?phone|google_sdk|android sdk|emulator|aosp on|ranchu|goldfish|cuttlefish|genymotion|bluestacks|ldplayer|memu|nox|waydroid|vmware|virtualbox|vbox|qemu|kvm|bochs|hyper-v|virtual machine|standard pc|docker|container|generic|unknown|default|null|none|undefined|test|fake|spoof|localhost|remnawave|remna|gate|sync|parser|reverse)")
             ],
             responseType: "SOCKET_DROP"
         };

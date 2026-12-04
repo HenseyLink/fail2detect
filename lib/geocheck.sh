@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fail2detect — GeoCheck: в какой стране этот IP видят сервисы, CDN и гео-базы.
+# fail2detect — GeoCheck: в какой стране этот IP видят сервисы, AI, CDN и гео-базы.
 #
 # Каждый сервис сам решает, «откуда» пришёл клиент: у одних это MaxMind, у
 # других своя база, у третьих — регион аккаунта или ближайший узел CDN. Если
@@ -7,13 +7,13 @@
 # получат чужой регион (каталог, цены, блокировки).
 #
 # Способы узнать регион у сервисов (публичные эндпоинты и публичные ключи
-# веб-клиентов) взяты из ipregion — https://github.com/vernette/ipregion
-# (MIT, © vernette). Код написан заново.
+# веб-клиентов) вдохновлены ipregion — https://github.com/vernette/ipregion
+# (MIT, © vernette). Код и интерфейс написаны заново для fail2detect.
 
 GR_UA="Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
 GR_NA="N/A"; GR_DENIED="Отказано"; GR_RATE="Лимит"; GR_ERR="Ошибка"
 
-# публичные ключи веб-клиентов сервисов (как в ipregion)
+# публичные ключи веб-клиентов сервисов
 GR_SPOTIFY_KEY="142b583129b2df829de3656f9eb484e6"
 GR_SPOTIFY_CLIENT="9a8d2f0ce77a4e248bb71fefcb557637"
 GR_NETFLIX_TOKEN="YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm"
@@ -43,6 +43,11 @@ gr_req() {
         *) printf '%s' "$out";;
     esac
 }
+# HTTP-код без тела (для AI API проверок)
+gr_http_code() {   # ipver url [curl-args...]
+    local v="$1" url="$2"; shift 2
+    curl "-$v" -sS -o /dev/null --max-time 8 -A "$GR_UA" -w '%{http_code}' "$@" "$url" 2>/dev/null || echo "000"
+}
 # достать поле из JSON; маркеры статуса пропускаем как есть
 gr_json() {   # фильтр
     local body; body=$(cat)
@@ -55,16 +60,62 @@ gr_grep() {   # регулярка perl с одной группой — печ�
     perl -ne "if (/$1/) { print \"\$1\\n\"; exit }" <<<"$body" 2>/dev/null
 }
 
-# ---------- популярные сервисы: печатают код страны, Да/Нет или маркер ----------
-GR_SERVICES=(google youtube twitch chatgpt netflix spotify reddit disney gemini reddit_guest youtube_premium
-             google_captcha spotify_signup disney_access apple steam tiktok ookla jetbrains playstation microsoft)
-declare -A GR_SERVICE_TITLE=([google]="Google" [youtube]="YouTube" [twitch]="Twitch" [chatgpt]="ChatGPT" [netflix]="Netflix"
-    [spotify]="Spotify" [reddit]="Reddit" [disney]="Disney+" [gemini]="Gemini (доступен)" [reddit_guest]="Reddit (без входа)"
-    [youtube_premium]="YouTube Premium" [google_captcha]="Google: капча" [spotify_signup]="Spotify: регистрация"
-    [disney_access]="Disney+: доступ" [apple]="Apple" [steam]="Steam" [tiktok]="TikTok" [ookla]="Ookla Speedtest"
-    [jetbrains]="JetBrains" [playstation]="PlayStation" [microsoft]="Microsoft")
+# ---------- группы сервисов ----------
+GR_PLATFORMS=(google youtube twitch chatgpt netflix spotify reddit disney tiktok apple steam microsoft ookla jetbrains playstation)
+GR_AI=(gemini openai_api anthropic_api claude grok_api deepseek_api qwen_api mistral_api)
+GR_AVAIL=(youtube_premium google_captcha spotify_signup disney_access reddit_guest)
+GR_SERVICES=("${GR_PLATFORMS[@]}" "${GR_AI[@]}" "${GR_AVAIL[@]}")
+
+declare -A GR_SERVICE_TITLE=(
+    [google]="Google" [youtube]="YouTube" [twitch]="Twitch" [chatgpt]="ChatGPT"
+    [netflix]="Netflix" [spotify]="Spotify" [reddit]="Reddit" [disney]="Disney+"
+    [tiktok]="TikTok" [apple]="Apple" [steam]="Steam" [microsoft]="Microsoft"
+    [ookla]="Ookla" [jetbrains]="JetBrains" [playstation]="PlayStation"
+    [gemini]="Gemini" [openai_api]="OpenAI API" [anthropic_api]="Anthropic API"
+    [claude]="Claude Web" [grok_api]="Grok API" [deepseek_api]="DeepSeek API"
+    [qwen_api]="Qwen API" [mistral_api]="Mistral API"
+    [youtube_premium]="YouTube Premium" [google_captcha]="Google без капчи"
+    [spotify_signup]="Spotify Signup" [disney_access]="Disney+"
+    [reddit_guest]="Reddit Guest"
+)
+
+gr_country_name() {
+    case "$1" in
+        AE) echo "United Arab Emirates";; AM) echo "Armenia";; AT) echo "Austria";; AU) echo "Australia";;
+        AZ) echo "Azerbaijan";; BE) echo "Belgium";; BG) echo "Bulgaria";; BR) echo "Brazil";;
+        BY) echo "Belarus";; CA) echo "Canada";; CH) echo "Switzerland";; CN) echo "China";;
+        CY) echo "Cyprus";; CZ) echo "Czechia";; DE) echo "Germany";; DK) echo "Denmark";;
+        EE) echo "Estonia";; ES) echo "Spain";; FI) echo "Finland";; FR) echo "France";;
+        GB) echo "United Kingdom";; GE) echo "Georgia";; GR) echo "Greece";; HK) echo "Hong Kong";;
+        HR) echo "Croatia";; HU) echo "Hungary";; ID) echo "Indonesia";; IE) echo "Ireland";;
+        IL) echo "Israel";; IN) echo "India";; IT) echo "Italy";; JP) echo "Japan";;
+        KR) echo "South Korea";; KZ) echo "Kazakhstan";; LT) echo "Lithuania";; LU) echo "Luxembourg";;
+        LV) echo "Latvia";; MD) echo "Moldova";; MY) echo "Malaysia";; NL) echo "Netherlands";;
+        NO) echo "Norway";; PL) echo "Poland";; PT) echo "Portugal";; RO) echo "Romania";;
+        RS) echo "Serbia";; RU) echo "Russia";; SE) echo "Sweden";; SG) echo "Singapore";;
+        SK) echo "Slovakia";; TH) echo "Thailand";; TR) echo "Turkey";; TW) echo "Taiwan";;
+        UA) echo "Ukraine";; US) echo "United States";; UZ) echo "Uzbekistan";; VN) echo "Vietnam";;
+        *) echo "$1";;
+    esac
+}
 
 gr_yes_no() { [[ "$1" == @* ]] && { echo "$1"; return; }; [[ "$1" == yes ]] && echo "Да" || echo "Нет"; }
+
+gr_ai_probe() {   # ipver url [extra-curl-args]
+    local v="$1" url="$2"; shift 2
+    local out code
+    out=$(curl "-$v" -sS --max-time 8 -A "$GR_UA" -w $'\n%{http_code}' "$@" "$url" 2>/dev/null) || true
+    code="${out##*$'\n'}"; out="${out%$'\n'*}"
+    case "$code" in
+        200|201|204|301|302|400|401|405|422) echo "Да";;
+        403)
+            if grep -qiE 'unsupported_country|country.*not.*supported|region|not available in your' <<<"$out"; then echo "Нет"
+            else echo "@$GR_DENIED"; fi;;
+        429) echo "Да";;
+        000|"") echo "@";;
+        *) echo "@$GR_ERR";;
+    esac
+}
 
 gr_svc() {   # сервис ipver
     local s="$1" v="$2" r t
@@ -91,7 +142,7 @@ gr_svc() {   # сервис ipver
             gr_req "$v" -X POST "https://gql-fed.reddit.com" -A "$ua" -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
                 --data '{"operationName":"UserLocation","variables":{},"extensions":{"persistedQuery":{"version":1,"sha256Hash":"f07de258c54537e24d7856080f662c1b1268210251e5789c8c08f20d76cc8ab2"}}}' \
                 | gr_json '.data.userLocation.countryCode';;
-        reddit_guest) r=$(gr_req "$v" "https://www.reddit.com"); [[ "$r" == "@$GR_DENIED" ]] && echo "Нет" || { [[ "$r" == @ ]] && echo "@" || echo "Да"; };;
+        reddit_guest) r=$(gr_req "$v" "https://www.reddit.com"); [[ "$r" == "@$GR_DENIED" ]] && echo "@$GR_DENIED" || { [[ "$r" == @ ]] && echo "@" || echo "Да"; };;
         disney) gr_req "$v" -X POST "https://disney.api.edge.bamgrid.com/graph/v1/device/graphql" -H "Authorization: Bearer $GR_DISNEY_KEY" \
                     -H 'Content-Type: application/json' --data "$GR_DISNEY_BODY" | gr_json '.extensions.sdk.session.location.countryCode';;
         disney_access)
@@ -103,6 +154,13 @@ gr_svc() {   # сервис ipver
             local cc; cc=$(gr_svc google "$v")
             [[ -z "$cc" || "$cc" == @* ]] && { echo "${cc:-@}"; return; }
             gr_gemini_supported "$cc";;
+        openai_api)    gr_ai_probe "$v" "https://api.openai.com/v1/models";;
+        anthropic_api) gr_ai_probe "$v" "https://api.anthropic.com/v1/messages" -X POST -H 'Content-Type: application/json' --data '{}';;
+        claude)        gr_ai_probe "$v" "https://claude.ai/login";;
+        grok_api)      gr_ai_probe "$v" "https://api.x.ai/v1/models";;
+        deepseek_api)  gr_ai_probe "$v" "https://api.deepseek.com/v1/models";;
+        qwen_api)      gr_ai_probe "$v" "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models";;
+        mistral_api)   gr_ai_probe "$v" "https://api.mistral.ai/v1/models";;
         youtube_premium)
             r=$(gr_req "$v" "https://www.youtube.com/premium" -H "Cookie: SOCS=$GR_YT_SOCS" -H 'Accept-Language: en-US,en;q=0.9')
             [[ "$r" == @* ]] && { echo "$r"; return; }
@@ -137,7 +195,7 @@ gr_gemini_supported() {   # cc
 
 # ---------- CDN ----------
 GR_CDN=(cloudflare youtube netflix)
-declare -A GR_CDN_TITLE=([cloudflare]="Cloudflare CDN" [youtube]="YouTube CDN" [netflix]="Netflix CDN")
+declare -A GR_CDN_TITLE=([cloudflare]="Cloudflare" [youtube]="YouTube" [netflix]="Netflix")
 
 gr_iata_country() {   # IATA -> ISO страны (кэш на время отчёта)
     local iata="$1" f="$GR_TMP/iata_$1"
@@ -146,8 +204,8 @@ gr_iata_country() {   # IATA -> ISO страны (кэш на время отч�
         -H 'Referer: https://www.air-port-codes.com/' --data "iata=$iata" 2>/dev/null | jq -r '.airport.country.iso // empty' | tee "$f"
 }
 
-gr_cdn() {   # cdn ipver
-    local c="$1" v="$2" r iata cc
+gr_cdn() {   # cdn ipver -> "CC (node)"
+    local c="$1" v="$2" r iata cc node
     case "$c" in
         cloudflare)
             r=$(gr_req "$v" "https://speed.cloudflare.com/meta" -H 'Referer: https://speed.cloudflare.com')
@@ -157,15 +215,21 @@ gr_cdn() {   # cdn ipver
         youtube)
             r=$(gr_req "$v" "https://redirector.googlevideo.com/report_mapping?di=no")
             [[ "$r" == @* ]] && { echo "$r"; return; }
-            iata=$(awk '{print $3}' <<<"$r" | cut -f2 -d'-' | cut -c1-3 | tr '[:lower:]' '[:upper:]')
-            [[ "$iata" =~ ^[A-Z]{3}$ ]] && echo "$(gr_iata_country "$iata") ($iata)";;
-        netflix) gr_req "$v" "https://api.fast.com/netflix/speedtest/v2?https=true&token=$GR_NETFLIX_TOKEN&urlCount=1" | gr_json '.targets[0].location.country';;
+            node=$(awk '{print $3}' <<<"$r")
+            iata=$(cut -f2 -d'-' <<<"$node" | cut -c1-3 | tr '[:lower:]' '[:upper:]')
+            [[ "$iata" =~ ^[A-Z]{3}$ ]] && echo "$(gr_iata_country "$iata") (${node:-$iata})";;
+        netflix)
+            r=$(gr_req "$v" "https://api.fast.com/netflix/speedtest/v2?https=true&token=$GR_NETFLIX_TOKEN&urlCount=1")
+            [[ "$r" == @* ]] && { echo "$r"; return; }
+            cc=$(jq -r '.targets[0].location.country // empty' <<<"$r" 2>/dev/null)
+            node=$(jq -r '.targets[0].url // empty' <<<"$r" 2>/dev/null | sed -E 's#^https?://([^./]+).*#\1#')
+            [[ -n "$cc" ]] && echo "${cc}${node:+ ($node)}";;
     esac
 }
 
 # ---------- гео-базы ----------
 GR_GEOIP=(maxmind ripe ipinfo cloudflare ipregistry ipapi_co ifconfig ip2location iplocation country_is geoapify geojs ipapi_is ipbase ipquery ipwho ip_api)
-declare -A GR_GEOIP_TITLE=([maxmind]="maxmind.com" [ripe]="rdap.db.ripe.net" [ipinfo]="ipinfo.io" [cloudflare]="cloudflare.com"
+declare -A GR_GEOIP_TITLE=([maxmind]="MaxMind" [ripe]="RIPE" [ipinfo]="ipinfo.io" [cloudflare]="Cloudflare"
     [ipregistry]="ipregistry.co" [ipapi_co]="ipapi.co" [ifconfig]="ifconfig.co" [ip2location]="ip2location.io" [iplocation]="iplocation.com"
     [country_is]="country.is" [geoapify]="geoapify.com" [geojs]="geojs.io" [ipapi_is]="ipapi.is" [ipbase]="ipbase.com"
     [ipquery]="ipquery.io" [ipwho]="ipwho.is" [ip_api]="ip-api.com")
@@ -193,31 +257,87 @@ gr_geoip() {   # база ipver ip
     esac
 }
 
-# ---------- вывод ----------
+# ---------- утилиты форматирования карточек ----------
 gr_pad() { local t="$1" w="$2"; printf '%s%*s' "$t" $(( w > ${#t} ? w - ${#t} : 0 )) ""; }
+_gr_rep() { local c="$1" n="$2" s=""; (( n > 0 )) && printf -v s '%*s' "$n" "" && printf '%s' "${s// /$c}"; }
 
-# раскрасить значение ячейки; эталонная страна — белым, другая — жёлтым
-gr_cell() {   # значение ширина эталон
-    local val="$1" w="$2" ref="${3:-}" col="$C_BOLD"
-    [[ -z "$val" || "$val" == "@" ]] && val="$GR_NA"
-    val="${val#@}"
-    case "$val" in
-        "$GR_NA") col="$C_GRAY";;
-        "$GR_DENIED"|"$GR_ERR"|Нет|Капча) col="$C_RED";;
-        "$GR_RATE") col="$C_YELLOW";;
-        Да) col="$C_GREEN";;
-        *) [[ -n "$ref" && "${val:0:2}" != "$ref" && "$val" =~ ^[A-Z]{2} ]] && col="$C_YELLOW";;
-    esac
-    [[ "$val" == Нет && "$4" == inverse ]] && col="$C_GREEN"   # «капчи нет» — хорошо
-    printf '%s%s%s' "$col" "$(gr_pad "$val" "$w")" "$C_RESET"
+_gr_vis_len() {
+    local s
+    s=$(printf '%s' "$1" | sed $'s/\033\\[[0-9;]*m//g')
+    echo "${#s}"
+}
+
+_gr_bar() {   # filled total width
+    local filled="${1:-0}" total="${2:-1}" w="${3:-30}" fill=0 rest
+    (( total > 0 )) && fill=$(( filled * w / total ))
+    (( fill > w )) && fill=$w
+    (( fill < 0 )) && fill=0
+    rest=$(( w - fill ))
+    printf '%s%s%s%s%s' "$C_CYAN" "$(_gr_rep '━' "$fill")" "$C_GRAY" "$(_gr_rep '━' "$rest")" "$C_RESET"
+}
+
+_gr_badge() {   # CC
+    if [[ -n "$C_CYAN" ]]; then
+        printf '\033[1;30;46m %s \033[0m' "$1"
+    else
+        printf '[%s]' "$1"
+    fi
+}
+
+_gr_box_top() {   # title inner_w title_color [extra_text]
+    local ttl="$1" iw="$2" tcol="${3:-$C_CYAN}" extra="${4:-}"
+    local ex_vis=0
+    [[ -n "$extra" ]] && ex_vis=$(( $(_gr_vis_len "$extra") + 1 ))
+    local head_vis=$(( ${#ttl} + ex_vis ))
+    local dash=$(( iw - head_vis - 3 ))
+    (( dash < 1 )) && dash=1
+    printf '%s╭─%s %s%s%s%s %s%s╮%s' "$C_GRAY" "$C_RESET" "$tcol" "$ttl" "$C_RESET" "${extra:+ $extra}" "$C_GRAY" "$(_gr_rep '─' "$dash")" "$C_RESET"
+}
+
+_gr_box_line() {   # formatted_content inner_w
+    local content="$1" iw="$2" vlen pad
+    vlen=$(_gr_vis_len "$content")
+    pad=$(( iw - vlen - 2 ))
+    (( pad < 0 )) && pad=0
+    printf '%s│%s %s%*s %s│%s' "$C_GRAY" "$C_RESET" "$content" "$pad" "" "$C_GRAY" "$C_RESET"
+}
+
+_gr_box_bot() {   # inner_w
+    printf '%s╰%s╯%s' "$C_GRAY" "$(_gr_rep '─' "$1")" "$C_RESET"
+}
+
+# Отформатировать одно значение: для платформ — код страны, для AI/Доступности — ✓/✗/⊘/?
+_gr_fmt_val() {   # raw width ref mode(geo|bool|inv)
+    local raw="$1" w="$2" ref="${3:-}" mode="${4:-geo}" txt col="$C_BOLD"
+    [[ -z "$raw" || "$raw" == "@" ]] && raw="$GR_NA"
+    raw="${raw#@}"
+    if [[ "$mode" == bool || "$mode" == inv ]]; then
+        case "$raw" in
+            Да)  if [[ "$mode" == inv ]]; then txt="✗"; col="$C_RED"; else txt="✓"; col="$C_GREEN"; fi;;
+            Нет) if [[ "$mode" == inv ]]; then txt="✓"; col="$C_GREEN"; else txt="✗"; col="$C_RED"; fi;;
+            Капча) txt="✗"; col="$C_RED";;
+            "$GR_DENIED") txt="⊘"; col="$C_RED";;
+            "$GR_NA"|"$GR_ERR"|"$GR_RATE") txt="?"; col="$C_GRAY";;
+            *) txt="$raw"; col="$C_GRAY";;
+        esac
+    else
+        case "$raw" in
+            "$GR_NA") txt="?"; col="$C_GRAY";;
+            "$GR_DENIED") txt="⊘"; col="$C_RED";;
+            "$GR_ERR"|"$GR_RATE") txt="?"; col="$C_YELLOW";;
+            *)
+                txt="${raw:0:2}"
+                if [[ -n "$ref" && "$txt" =~ ^[A-Z]{2}$ && "$txt" != "$ref" ]]; then col="$C_YELLOW"
+                else col="$C_WHITE"; fi;;
+        esac
+    fi
+    printf '%s%s%s' "$col" "$(gr_pad "$txt" "$w")" "$C_RESET"
 }
 
 # эталонная страна версии IP: та, что у большинства гео-баз (нет ответов — у
-# большинства сервисов). Не страна регистрации: подсеть, зарегистрированную в
-# одной стране, часто анонсируют из другой — там её и видят. RIPE (rdap) — это
-# реестр, а не геолокация: в эталон и в расхождения он не идёт.
+# большинства сервисов). RIPE (rdap) — реестр, не геолокация.
 GR_REGISTRY=ripe
-gr_ref() {   # ipver -> "страна совпавших всего" (пусто, если ответов нет)
+gr_ref() {   # ipver -> "страна совпавших всего"
     local v="$1" pre out
     for pre in geo svc; do
         out=$(for f in "$GR_TMP/${pre}_"*"_$v"; do [[ -f "$f" && "$f" != */geo_${GR_REGISTRY}_* ]] && head -1 "$f"; done | grep -E '^[A-Z]{2}$' \
@@ -232,8 +352,6 @@ gr_mask() {   # 78.135.77.114 -> 78.135.*.*, 2a01:f900:11:5::1 -> 2a01:f900:11::
     else echo "${ip%.*.*}.*.*"; fi
 }
 
-# Временный каталог убираем явно: «trap … RETURN» оставался висеть и срабатывал
-# при выходе из ВЫЗВАВШЕЙ функции (меню), удаляя чужие каталоги.
 geocheck_run() {
     local rc=0
     GR_TMP=$(mktemp -d)
@@ -265,78 +383,262 @@ _geocheck_run() {
     [[ -n "$ip6" ]] && ( curl -sS --max-time 10 "https://rdap.db.ripe.net/ip/$ip6" > "$GR_TMP/rdap6" 2>/dev/null ) &
     local spin='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏' i=0
     while [[ -n "$(jobs -rp)" ]]; do
-        [[ -t 1 ]] && printf '\r  %s%s%s Спрашиваю сервисы, где они «видят» этот IP…' "$C_CYAN" "${spin:i++%10:1}" "$C_RESET"
+        [[ -t 1 ]] && printf '\r  %s%s%s Спрашиваю сервисы, AI, CDN и гео-базы…' "$C_CYAN" "${spin:i++%10:1}" "$C_RESET"
         sleep 0.15
     done
     [[ -t 1 ]] && printf '\r\033[K'
 
-    # шапка
+    # метаданные и эталонная страна
     local reg4 reg6 asn
     reg4=$(jq -r '.country // empty' "$GR_TMP/rdap4" 2>/dev/null)
     reg6=$(jq -r '.country // empty' "$GR_TMP/rdap6" 2>/dev/null)
     asn=$(jq -r '.data.org // empty' "$GR_TMP/asn" 2>/dev/null)
     local s4="$ip4" s6="$ip6"
     [[ "$show_full" == no ]] && { [[ -n "$ip4" ]] && s4=$(gr_mask "$ip4"); [[ -n "$ip6" ]] && s6=$(gr_mask "$ip6"); }
-    echo
-    [[ -n "$ip4" ]] && printf '%sIPv4%s: %s%s%s, зарегистрирован в %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_BOLD" "$s4" "$C_RESET" "$C_BOLD" "${reg4:-?}" "$C_RESET"
-    [[ -n "$ip6" ]] && printf '%sIPv6%s: %s%s%s, зарегистрирован в %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_BOLD" "$s6" "$C_RESET" "$C_BOLD" "${reg6:-?}" "$C_RESET"
-    [[ -n "$ip6" ]] || printf '%sIPv6%s: %sнет%s\n' "$C_CYAN" "$C_RESET" "$C_GRAY" "$C_RESET"
-    printf '%sASN%s: %s%s%s\n' "$C_CYAN" "$C_RESET" "$C_BOLD" "${asn:-?}" "$C_RESET"
+    local has6=0; [[ -n "$ip6" ]] && has6=1
 
-    # эталон — страна большинства гео-баз, у каждой версии IP своя
-    local ref4="" ref6="" r4 r6 m n
-    r4=$(gr_ref 4); r6=$(gr_ref 6); ref4="${r4%% *}"; ref6="${r6%% *}"
-    for v in 4 6; do
-        local r reg; [[ $v == 4 ]] && { r="$r4"; reg="$reg4"; } || { r="$r6"; reg="$reg6"; }
-        [[ -n "$r" ]] || continue
-        read -r _ m n <<<"$r"
-        printf '%sСтрана%s (IPv%s): %s%s%s %s— так видят %s из %s%s' "$C_CYAN" "$C_RESET" "$v" "$C_BOLD" "${r%% *}" "$C_RESET" "$C_GRAY" "$m" "$n" "$C_RESET"
-        [[ -n "$reg" && "$reg" != "${r%% *}" ]] && printf '%s; по реестру %s — обычное дело для арендованных подсетей%s' "$C_GRAY" "$reg" "$C_RESET"
-        echo
+    local ref4="" ref6="" r4 r6 m4=0 n4=0 m6=0 n6=0
+    r4=$(gr_ref 4); r6=$(gr_ref 6)
+    [[ -n "$r4" ]] && read -r ref4 m4 n4 <<<"$r4"
+    [[ -n "$r6" ]] && read -r ref6 m6 n6 <<<"$r6"
+    local main_ref="${ref4:-$ref6}"
+    local main_reg="${reg4:-$reg6}"
+
+    # подсчёт общих проверок (пройдено / всего) и сбор расхождений для блока «Внимание»
+    local total_chk=0 ok_chk=0
+    local -a att_lines=()
+    local val4 val6
+    for s in "${GR_PLATFORMS[@]}"; do
+        val4=""; [[ -f "$GR_TMP/svc_${s}_4" ]] && val4=$(head -1 "$GR_TMP/svc_${s}_4")
+        val6=""; [[ -f "$GR_TMP/svc_${s}_6" ]] && val6=$(head -1 "$GR_TMP/svc_${s}_6")
+        if [[ -n "$ip4" ]]; then
+            total_chk=$((total_chk + 1))
+            if [[ "$val4" =~ ^[A-Z]{2}$ && "$val4" == "$ref4" ]]; then ok_chk=$((ok_chk + 1))
+            elif [[ "$val4" =~ ^[A-Z]{2}$ && -n "$ref4" && "$val4" != "$ref4" ]]; then
+                att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"$val4"$'\037'"$val6"$'\037'"другая страна")
+            elif [[ "$val4" == "@$GR_DENIED" ]]; then
+                att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"$val4"$'\037'"$val6"$'\037'"IP заблокирован")
+            fi
+        fi
+    done
+    for s in "${GR_AI[@]}"; do
+        val4=""; [[ -f "$GR_TMP/svc_${s}_4" ]] && val4=$(head -1 "$GR_TMP/svc_${s}_4")
+        val6=""; [[ -f "$GR_TMP/svc_${s}_6" ]] && val6=$(head -1 "$GR_TMP/svc_${s}_6")
+        if [[ -n "$ip4" ]]; then
+            total_chk=$((total_chk + 1))
+            if [[ "$val4" == Да ]]; then ok_chk=$((ok_chk + 1))
+            elif [[ "$val4" == Нет ]]; then att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"✗"$'\037'"$val6"$'\037'"регион закрыт")
+            elif [[ "$val4" == "@$GR_DENIED" ]]; then att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"⊘"$'\037'"$val6"$'\037'"IP заблокирован")
+            fi
+        fi
+    done
+    for s in "${GR_AVAIL[@]}"; do
+        val4=""; [[ -f "$GR_TMP/svc_${s}_4" ]] && val4=$(head -1 "$GR_TMP/svc_${s}_4")
+        val6=""; [[ -f "$GR_TMP/svc_${s}_6" ]] && val6=$(head -1 "$GR_TMP/svc_${s}_6")
+        if [[ -n "$ip4" ]]; then
+            total_chk=$((total_chk + 1))
+            if [[ "$s" == google_captcha ]]; then
+                if [[ "$val4" == Нет ]]; then ok_chk=$((ok_chk + 1))
+                elif [[ "$val4" == Капча ]]; then att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"✗"$'\037'"$val6"$'\037'"капча Google"); fi
+            else
+                if [[ "$val4" == Да ]]; then ok_chk=$((ok_chk + 1))
+                elif [[ "$val4" == Нет ]]; then att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"✗"$'\037'"$val6"$'\037'"недоступно")
+                elif [[ "$val4" == "@$GR_DENIED" ]]; then att_lines+=("${GR_SERVICE_TITLE[$s]}"$'\037'"⊘"$'\037'"$val6"$'\037'"IP заблокирован"); fi
+            fi
+        fi
+    done
+    # гео-базы (кроме реестра RIPE) тоже считаем в общий прогресс
+    local -a geo_odd=()
+    for s in "${GR_GEOIP[@]}"; do
+        val4=""; [[ -f "$GR_TMP/geo_${s}_4" ]] && val4=$(head -1 "$GR_TMP/geo_${s}_4")
+        [[ "$s" == "$GR_REGISTRY" ]] && continue
+        if [[ -n "$ip4" && "$val4" =~ ^[A-Z]{2}$ ]]; then
+            total_chk=$((total_chk + 1))
+            if [[ "$val4" == "$ref4" ]]; then ok_chk=$((ok_chk + 1))
+            else geo_odd+=("${val4}"$'\t'"${GR_GEOIP_TITLE[$s]}"); fi
+        fi
     done
 
-    local w1=24 w2=14
-    gr_row() {   # префикс имя название
-        local v val inv=""; [[ "$2" == google_captcha ]] && inv=inverse
-        printf '%s%s%s' "$C_GREEN" "$(gr_pad "$3" "$w1")" "$C_RESET"
-        for v in 4 6; do
-            if [[ -f "$GR_TMP/${1}_${2}_$v" ]]; then val=$(head -1 "$GR_TMP/${1}_${2}_$v"); else val="$GR_NA"; fi
-            gr_cell "$val" "$w2" "$([[ $v == 4 ]] && echo "$ref4" || echo "$ref6")" "$inv"
-        done
-        echo
-    }
-    gr_head() { printf '\n%s%s%s\n\n%s%s%s%s%s\n' "$C_BOLD$C_CYAN" "$1" "$C_RESET" "$C_BOLD" "$(gr_pad "Сервис" "$w1")" "$(gr_pad IPv4 "$w2")" "IPv6" "$C_RESET"; }
-    gr_table() {   # заголовок префикс массив-имён массив-названий
-        local name; local -n names="$3" titles="$4"
-        gr_head "$1"
-        for name in "${names[@]}"; do gr_row "$2" "$name" "${titles[$name]}"; done
-    }
-    gr_table "Популярные сервисы" svc GR_SERVICES GR_SERVICE_TITLE
-    gr_table "CDN" cdn GR_CDN GR_CDN_TITLE
-    gr_table "Гео-базы (GeoIP)" geo GR_GEOIP GR_GEOIP_TITLE
-
-    # итог: кто видит не ту страну (CDN не в счёт — узел и должен быть рядом)
-    local odd=() f val pre name
-    for f in "$GR_TMP"/svc_* "$GR_TMP"/geo_*; do
-        [[ -f "$f" && "$f" != */geo_${GR_REGISTRY}_* ]] || continue
-        val=$(head -1 "$f"); v="${f##*_}"
-        [[ $v == 4 ]] && m="$ref4" || m="$ref6"
-        [[ "$val" =~ ^[A-Z]{2}$ && -n "$m" && "$val" != "$m" ]] || continue
-        f="${f##*/}"; f="${f%_*}"
-        [[ " ${odd[*]} " == *" $f "* ]] || odd+=("$f")
-    done
+    # ---------- 1. ШАПКА ----------
+    local bar_char="${C_CYAN}┃${C_RESET}"
     echo
-    if ((${#odd[@]})); then
-        gr_head "Видят другую страну"
-        for f in "${odd[@]}"; do
-            pre="${f%%_*}"; name="${f#*_}"
-            if [[ $pre == svc ]]; then gr_row svc "$name" "${GR_SERVICE_TITLE[$name]}"; else gr_row geo "$name" "${GR_GEOIP_TITLE[$name]}"; fi
-        done
+    printf ' %s %sfail2detect GeoCheck%s %s· v%s%s\n' "$bar_char" "$C_BOLD$C_WHITE" "$C_RESET" "$C_GRAY" "$F2D_VERSION" "$C_RESET"
+    printf ' %s\n' "$bar_char"
+    if [[ -n "$ip4" ]]; then
+        printf ' %s %sIPv4%s  %s%-16s%s %s%s%s' "$bar_char" "$C_GRAY" "$C_RESET" "$C_BOLD$C_WHITE" "$s4" "$C_RESET" "$C_WHITE" "${asn:-—}" "$C_RESET"
+        [[ -n "$reg4" ]] && printf '  %sреестр: %s%s' "$C_GRAY" "$reg4" "$C_RESET"
         echo
-        warn "Сервисов и баз с другой страной: ${#odd[@]} — клиенты ноды получат у них этот регион"
-    else
-        local six=""; [[ -n "$ref4" && -n "$ref6" && "$ref6" != "$ref4" ]] && six=" (IPv6: $ref6)"
-        ok "Все ответившие сервисы видят страну ${ref4:-$ref6}$six"
     fi
-    printf '%sСпособы определения регионов — github.com/vernette/ipregion (MIT)%s\n' "$C_GRAY" "$C_RESET"
+    if [[ -n "$ip6" ]]; then
+        printf ' %s %sIPv6%s  %s%-16s%s' "$bar_char" "$C_GRAY" "$C_RESET" "$C_BOLD$C_WHITE" "$s6" "$C_RESET"
+        [[ -n "$reg6" ]] && printf '  %sреестр: %s%s' "$C_GRAY" "$reg6" "$C_RESET"
+        echo
+    fi
+    if [[ -n "$main_ref" ]]; then
+        printf ' %s\n' "$bar_char"
+        printf ' %s %s  %s%s%s   %sвидят большинство сервисов' "$bar_char" "$(_gr_badge "$main_ref")" "$C_BOLD$C_WHITE" "$(gr_country_name "$main_ref")" "$C_RESET" "$C_GRAY"
+        [[ -n "$ref4" && -n "$ref6" && "$ref6" != "$ref4" ]] && printf ' (IPv6: %s)' "$ref6"
+        printf '%s\n' "$C_RESET"
+        printf ' %s %s  %s%d/%d проверок пройдено%s\n' "$bar_char" "$(_gr_bar "$ok_chk" "$total_chk" 38)" "$C_GRAY" "$ok_chk" "$total_chk" "$C_RESET"
+    fi
+
+    # ширина полной карточки (74 символа, или 82 если есть IPv6)
+    local full_w=74; (( has6 )) && full_w=82
+
+    # ---------- 2. КАРТОЧКА «ВНИМАНИЕ» ----------
+    if ((${#att_lines[@]})); then
+        echo
+        printf ' %s\n' "$(_gr_box_top "Внимание" "$full_w" "$C_YELLOW")"
+        if (( has6 )); then
+            printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" 22)" "$(gr_pad "IPv4" 8)" "$(gr_pad "IPv6" 8)" "Причина" "$C_RESET")" "$full_w")"
+        else
+            printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" 22)" "$(gr_pad "IPv4" 10)" "Причина" "$C_RESET")" "$full_w")"
+        fi
+        local row rn rv4 rv6 rwhy c4 c6
+        for row in "${att_lines[@]}"; do
+            IFS=$'\037' read -r rn rv4 rv6 rwhy <<<"$row"
+            if [[ "$rv4" == "✗" || "$rv4" == "⊘" ]]; then
+                c4="${C_RED}$(gr_pad "$rv4" $(( has6 ? 8 : 10 )))${C_RESET}"
+            else
+                c4="$(_gr_fmt_val "$rv4" $(( has6 ? 8 : 10 )) "$ref4" geo)"
+            fi
+            if (( has6 )); then
+                c6="$(_gr_fmt_val "$rv6" 8 "$ref6" geo)"
+                printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s%s%s' "$C_WHITE" "$(gr_pad "$rn" 22)" "$C_RESET" "$c4" "$c6" "$C_GRAY" "$rwhy$C_RESET")" "$full_w")"
+            else
+                printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s%s' "$C_WHITE" "$(gr_pad "$rn" 22)" "$C_RESET" "$c4" "$C_GRAY" "$rwhy$C_RESET")" "$full_w")"
+            fi
+        done
+        printf ' %s\n' "$(_gr_box_bot "$full_w")"
+    fi
+
+    # ---------- 3. КАРТОЧКИ «ПЛАТФОРМЫ» И «AI-СЕРВИСЫ» (РЯДОМ) ----------
+    local left_w=$(( (full_w - 3) / 2 )) right_w=$(( full_w - 3 - (full_w - 3) / 2 ))
+    local -a left_rows=() right_rows=()
+    local lw1=$(( has6 ? 17 : 20 )) rw1=$(( has6 ? 17 : 20 ))
+
+    if (( has6 )); then
+        left_rows+=("$(printf '%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$lw1")" "$(gr_pad "IPv4" 6)" "IPv6" "$C_RESET")")
+        right_rows+=("$(printf '%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$rw1")" "$(gr_pad "IPv4" 6)" "IPv6" "$C_RESET")")
+    else
+        left_rows+=("$(printf '%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$lw1")" "IPv4" "$C_RESET")")
+        right_rows+=("$(printf '%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$rw1")" "IPv4" "$C_RESET")")
+    fi
+
+    for s in "${GR_PLATFORMS[@]}"; do
+        val4=""; [[ -f "$GR_TMP/svc_${s}_4" ]] && val4=$(head -1 "$GR_TMP/svc_${s}_4")
+        val6=""; [[ -f "$GR_TMP/svc_${s}_6" ]] && val6=$(head -1 "$GR_TMP/svc_${s}_6")
+        if (( has6 )); then
+            left_rows+=("$(printf '%s%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s]}" "$lw1")" "$C_RESET" "$(_gr_fmt_val "$val4" 6 "$ref4" geo)" "$(_gr_fmt_val "$val6" 4 "$ref6" geo)")")
+        else
+            left_rows+=("$(printf '%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s]}" "$lw1")" "$C_RESET" "$(_gr_fmt_val "$val4" 6 "$ref4" geo)")")
+        fi
+    done
+
+    for s in "${GR_AI[@]}"; do
+        val4=""; [[ -f "$GR_TMP/svc_${s}_4" ]] && val4=$(head -1 "$GR_TMP/svc_${s}_4")
+        val6=""; [[ -f "$GR_TMP/svc_${s}_6" ]] && val6=$(head -1 "$GR_TMP/svc_${s}_6")
+        if (( has6 )); then
+            right_rows+=("$(printf '%s%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s]}" "$rw1")" "$C_RESET" "$(_gr_fmt_val "$val4" 6 "" bool)" "$(_gr_fmt_val "$val6" 4 "" bool)")")
+        else
+            right_rows+=("$(printf '%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s]}" "$rw1")" "$C_RESET" "$(_gr_fmt_val "$val4" 6 "" bool)")")
+        fi
+    done
+
+    local max_r=${#left_rows[@]}
+    (( ${#right_rows[@]} > max_r )) && max_r=${#right_rows[@]}
+    echo
+    printf ' %s %s\n' "$(_gr_box_top "Платформы" "$left_w" "$C_CYAN")" "$(_gr_box_top "AI-сервисы" "$right_w" "$C_CYAN")"
+    local idx
+    for (( idx = 0; idx < max_r; idx++ )); do
+        printf ' %s %s\n' "$(_gr_box_line "${left_rows[$idx]:-}" "$left_w")" "$(_gr_box_line "${right_rows[$idx]:-}" "$right_w")"
+    done
+    printf ' %s %s\n' "$(_gr_box_bot "$left_w")" "$(_gr_box_bot "$right_w")"
+
+    # ---------- 4. КАРТОЧКА «ДОСТУПНОСТЬ» (2 КОЛОНКИ) ----------
+    echo
+    printf ' %s\n' "$(_gr_box_top "Доступность" "$full_w" "$C_CYAN")"
+    local half=$(( (${#GR_AVAIL[@]} + 1) / 2 ))
+    local aw1=21 avw=$(( has6 ? 12 : 10 ))
+    if (( has6 )); then
+        printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$aw1")" "$(gr_pad "IPv4" 6)" "$(gr_pad "IPv6" 8)" "$(gr_pad "Сервис" "$aw1")" "$(gr_pad "IPv4" 6)" "IPv6" "$C_RESET")" "$full_w")"
+    else
+        printf ' %s\n' "$(_gr_box_line "$(printf '%s%s%s%s%s%s' "$C_GRAY" "$(gr_pad "Сервис" "$aw1")" "$(gr_pad "IPv4" 13)" "$(gr_pad "Сервис" "$aw1")" "IPv4" "$C_RESET")" "$full_w")"
+    fi
+    for (( idx = 0; idx < half; idx++ )); do
+        local s1="${GR_AVAIL[$idx]}" s2="${GR_AVAIL[$((idx + half))]:-}"
+        local m1=bool m2=bool; [[ "$s1" == google_captcha ]] && m1=inv; [[ "$s2" == google_captcha ]] && m2=inv
+        local a14="" a16="" a24="" a26=""
+        [[ -f "$GR_TMP/svc_${s1}_4" ]] && a14=$(head -1 "$GR_TMP/svc_${s1}_4")
+        [[ -f "$GR_TMP/svc_${s1}_6" ]] && a16=$(head -1 "$GR_TMP/svc_${s1}_6")
+        local col_l col_r=""
+        if (( has6 )); then
+            col_l="$(printf '%s%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s1]}" "$aw1")" "$C_RESET" "$(_gr_fmt_val "$a14" 6 "" "$m1")" "$(_gr_fmt_val "$a16" 8 "" "$m1")")"
+            if [[ -n "$s2" ]]; then
+                [[ -f "$GR_TMP/svc_${s2}_4" ]] && a24=$(head -1 "$GR_TMP/svc_${s2}_4")
+                [[ -f "$GR_TMP/svc_${s2}_6" ]] && a26=$(head -1 "$GR_TMP/svc_${s2}_6")
+                col_r="$(printf '%s%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s2]}" "$aw1")" "$C_RESET" "$(_gr_fmt_val "$a24" 6 "" "$m2")" "$(_gr_fmt_val "$a26" 4 "" "$m2")")"
+            fi
+        else
+            col_l="$(printf '%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s1]}" "$aw1")" "$C_RESET" "$(_gr_fmt_val "$a14" 13 "" "$m1")")"
+            if [[ -n "$s2" ]]; then
+                [[ -f "$GR_TMP/svc_${s2}_4" ]] && a24=$(head -1 "$GR_TMP/svc_${s2}_4")
+                col_r="$(printf '%s%s%s%s' "$C_WHITE" "$(gr_pad "${GR_SERVICE_TITLE[$s2]}" "$aw1")" "$C_RESET" "$(_gr_fmt_val "$a24" 6 "" "$m2")")"
+            fi
+        fi
+        printf ' %s\n' "$(_gr_box_line "${col_l}${col_r}" "$full_w")"
+    done
+    printf ' %s\n' "$(_gr_box_bot "$full_w")"
+
+    # ---------- 5. КАРТОЧКА «GeoIP» ----------
+    local gm=$m4 gn=$n4 gref="$ref4"; [[ -z "$gref" ]] && { gm=$m6; gn=$n6; gref="$ref6"; }
+    echo
+    printf ' %s\n' "$(_gr_box_top "GeoIP" "$full_w" "$C_CYAN" "$(printf '%s· %s%s %s%d/%d%s' "$C_GRAY" "$C_BOLD$C_WHITE" "${gref:-?}" "$C_GRAY" "$gm" "$gn" "$C_RESET")")"
+    printf ' %s\n' "$(_gr_box_line "$(_gr_bar "$gm" "$gn" $(( full_w - 4 )))" "$full_w")"
+    if ((${#geo_odd[@]})); then
+        local go gcc gname
+        for go in "${geo_odd[@]}"; do
+            IFS=$'\t' read -r gcc gname <<<"$go"
+            printf ' %s\n' "$(_gr_box_line "$(printf '%s%-4s%s %s%s%s' "$C_YELLOW" "$gcc" "$C_RESET" "$C_WHITE" "$gname" "$C_RESET")" "$full_w")"
+        done
+    fi
+    if [[ -n "$main_reg" && -n "$gref" && "$main_reg" != "$gref" ]]; then
+        printf ' %s\n' "$(_gr_box_line "$(printf '%s%-4s%s %sRIPE (реестр, не геолокация)%s' "$C_GRAY" "$main_reg" "$C_RESET" "$C_GRAY" "$C_RESET")" "$full_w")"
+    fi
+    if [[ "$show_full" == yes ]]; then
+        local g_ok=""
+        for s in "${GR_GEOIP[@]}"; do
+            [[ "$s" == "$GR_REGISTRY" ]] && continue
+            val4=""; [[ -f "$GR_TMP/geo_${s}_4" ]] && val4=$(head -1 "$GR_TMP/geo_${s}_4")
+            [[ "$val4" == "$gref" ]] && g_ok+="${g_ok:+, }${GR_GEOIP_TITLE[$s]}"
+        done
+        [[ -n "$g_ok" ]] && printf ' %s\n' "$(_gr_box_line "$(printf '%sСовпадают (%s): %s%s' "$C_GRAY" "$gref" "${g_ok:0:$((full_w - 22))}" "$C_RESET")" "$full_w")"
+    elif (( ! ${#geo_odd[@]} )); then
+        printf ' %s\n' "$(_gr_box_line "$(printf '%s✓ Все ответившие гео-базы видят %s%s' "$C_GREEN" "${gref:-?}" "$C_RESET")" "$full_w")"
+    fi
+    printf ' %s\n' "$(_gr_box_bot "$full_w")"
+
+    # ---------- 6. БЛОК «CDN» ----------
+    echo
+    printf ' %s %sCDN%s\n' "$bar_char" "$C_CYAN" "$C_RESET"
+    printf ' %s %s%s%s%s%s\n' "$bar_char" "$C_GRAY" "$(gr_pad "Сервис" 18)" "$(gr_pad "IPv4" 10)" "Узел" "$C_RESET"
+    for s in "${GR_CDN[@]}"; do
+        val4=""; [[ -f "$GR_TMP/cdn_${s}_4" ]] && val4=$(head -1 "$GR_TMP/cdn_${s}_4")
+        local ccc="?" cnode="—"
+        if [[ "$val4" =~ ^([A-Z]{2})\ \((.+)\)$ ]]; then
+            ccc="${BASH_REMATCH[1]}"; cnode="${BASH_REMATCH[2]}"
+        elif [[ "$val4" =~ ^[A-Z]{2}$ ]]; then
+            ccc="$val4"
+        fi
+        printf ' %s %s%s%s%s%s%s%s\n' "$bar_char" "$C_WHITE" "$(gr_pad "${GR_CDN_TITLE[$s]}" 18)" "$C_RESET" \
+            "$(_gr_fmt_val "$ccc" 10 "$ref4" geo)" "$C_BOLD$C_WHITE" "$cnode" "$C_RESET"
+    done
+
+    # ---------- 7. ЛЕГЕНДА ----------
+    echo
+    printf '  %s✓%s %sдоступен%s · %s✗%s %sрегион закрыт%s · %s⊘%s %sIP заблокирован%s · %s?%s %sнеизвестно%s\n' \
+        "$C_GREEN" "$C_RESET" "$C_GRAY" "$C_RESET" \
+        "$C_RED" "$C_RESET" "$C_GRAY" "$C_RESET" \
+        "$C_RED" "$C_RESET" "$C_GRAY" "$C_RESET" \
+        "$C_GRAY" "$C_RESET" "$C_GRAY" "$C_RESET"
 }

@@ -225,12 +225,15 @@ geo_out=$(
         esac
     }
     geocheck_run --full 2>&1 )
-grep -q 'Страна (IPv4): BG — так видят 15 из 16; по реестру TR' <<<"$geo_out" && pass "эталон — страна большинства гео-баз (BG), реестр (TR) — пометкой" || fail "эталон GeoCheck" "$geo_out"
-odd=$(sed -n '/^Видят другую страну/,/^!/p' <<<"$geo_out")
-grep -q '^JetBrains  *US' <<<"$odd" && grep -q '^ifconfig.co  *US' <<<"$odd" && ! grep -q 'rdap\|TR' <<<"$odd" \
-    && pass "расхождения — таблицей, без реестра RIPE и без «не TR»" || fail "таблица расхождений" "$odd"
-grep -q 'с другой страной: 3' <<<"$geo_out" && pass "итог: 3 сервиса с другой страной" || fail "итог расхождений" "$geo_out"
-unset geo_out odd
+grep -q '\[BG\]  Bulgaria' <<<"$geo_out" && grep -q 'GeoIP · BG 15/16' <<<"$geo_out" && grep -q 'реестр: TR' <<<"$geo_out" \
+    && pass "эталон — страна большинства гео-баз (BG), реестр (TR) — пометкой" || fail "эталон GeoCheck" "$geo_out"
+att=$(sed -n '/╭─ Внимание/,/╰─/p' <<<"$geo_out")
+grep -q 'JetBrains.*US.*другая страна' <<<"$att" && grep -q 'Microsoft.*US.*другая страна' <<<"$att" && ! grep -q 'RIPE' <<<"$att" \
+    && pass "блок «Внимание» — расхождения платформ без реестра RIPE" || fail "блок Внимание" "$att"
+geo_box=$(sed -n '/╭─ GeoIP/,/╰─/p' <<<"$geo_out")
+grep -q 'US   ifconfig.co' <<<"$geo_box" && grep -q 'TR   RIPE (реестр' <<<"$geo_box" \
+    && pass "блок GeoIP: расхождение ifconfig.co и пометка реестра RIPE" || fail "блок GeoIP" "$geo_box"
+unset geo_out att geo_box
 
 section "DNS-записи: Cloudflare и Spaceship"
 # API имитирует curl: состояние записей — в файлах, запросы — в журнале
