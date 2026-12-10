@@ -103,7 +103,7 @@ panel_fix_local_node() {
         if ! ss -H -tln "( sport = :$port )" 2>/dev/null | grep -q .; then
             local nd; nd=$(node_dir)
             if [[ -n "$nd" ]]; then
-                info "Контейнер ноды не запущен — очищаю зависшие копии и запускаю remnanode в $nd…"
+                info "Контейнер ноды не запущен — очищаю зависшие копии и запускаю remnanode в ${nd}…"
                 local dead; dead=$(docker ps -aq --filter "name=remnanode" 2>/dev/null | tr '\n' ' ')
                 # shellcheck disable=SC2086
                 [[ -n "$dead" ]] && docker rm -f $dead >/dev/null 2>&1 || true

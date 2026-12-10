@@ -409,7 +409,7 @@ node_bridge() {   # [status|set|off]
         echo "   2. Убрать мост — вернуть прямой выход (DIRECT)"
         echo "   0. Назад"
         ask "Вариант" "1"
-        case "$REPLY" in 1) act=set;; 2) act=off;; *) return 0;; esac
+        case "$REPLY" in 1) act="set";; 2) act="off";; *) return 0;; esac
     fi
 
     local profs plist i=0 u n

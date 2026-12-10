@@ -302,7 +302,9 @@ node_prepare() {
         if (( rc == 0 )) || ! node_certs_visible; then
             info "Пересоздаю контейнер ноды, чтобы подключить ${XRAY_CERT_DIR}…"
             local cf_bak; cf_bak="$(compose_file "$d").f2d.bak"
-            docker rm -f remnanode $(docker ps -aq --filter "name=remnanode" 2>/dev/null) >/dev/null 2>&1 || true
+            local old_c; old_c=$(docker ps -aq --filter "name=remnanode" 2>/dev/null || true)
+            # shellcheck disable=SC2086
+            docker rm -f remnanode $old_c >/dev/null 2>&1 || true
             if ! (cd "$d" && docker compose up -d remnanode); then
                 [[ -f "$cf_bak" ]] && cp -a "$cf_bak" "$(compose_file "$d")"
                 (cd "$d" && docker compose up -d remnanode >/dev/null 2>&1) || true
@@ -313,7 +315,9 @@ node_prepare() {
         if ! node_certs_visible; then
             local cf_bak; cf_bak="$(compose_file "$d").f2d.bak"
             [[ -f "$cf_bak" ]] && cp -a "$cf_bak" "$(compose_file "$d")"
-            docker rm -f remnanode $(docker ps -aq --filter "name=remnanode" 2>/dev/null) >/dev/null 2>&1 || true
+            local old_c; old_c=$(docker ps -aq --filter "name=remnanode" 2>/dev/null || true)
+            # shellcheck disable=SC2086
+            docker rm -f remnanode $old_c >/dev/null 2>&1 || true
             (cd "$d" && docker compose up -d remnanode >/dev/null 2>&1) || true
             die "Контейнер remnanode не видит $XRAY_CERT_DIR/fullchain.pem — панель НЕ изменена, прежний compose восстановлен"
         fi
