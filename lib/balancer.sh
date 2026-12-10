@@ -30,8 +30,9 @@ BAL_NOT_JSON='["XRAY_BASE64","MIHOMO","STASH","CLASH","SINGBOX"]'
 # правилом «всё → балансировщик».
 balancer_template_json() {   # default_json has_wl(yes|no)
     local base="${1:-}"; [[ -n "$base" ]] || base='{}'
-    jq -n --argjson base "$base" --arg wl "${2:-no}" --arg bal "$BAL_TAG" --arg wltag "$BAL_WL_TAG" --arg probe "$BAL_PROBE_URL" '
-        ($base | {
+    # читаем $base через stdin, а не --argjson: шаблон с правилами RIPE бывает > 128 КБ
+    jq --arg wl "${2:-no}" --arg bal "$BAL_TAG" --arg wltag "$BAL_WL_TAG" --arg probe "$BAL_PROBE_URL" '
+        ({
             dns: (.dns // {servers: ["1.1.1.1", "8.8.8.8"], queryStrategy: "UseIP"}),
             inbounds: (.inbounds // [
                 {tag: "socks", port: 10808, listen: "127.0.0.1", protocol: "socks",
@@ -69,7 +70,7 @@ balancer_template_json() {   # default_json has_wl(yes|no)
                 }],
                 rules: ($rules + [{network: "tcp,udp", balancerTag: "auto"}])
             })
-        }'
+        }' <<<"$base"
 }
 
 # ---------- хосты ----------
@@ -114,7 +115,7 @@ bal_write_template() {   # has_wl
         uuid=$(jq -r '.response.uuid // empty' <<<"$r")
         [[ -n "$uuid" ]] || { err "Шаблон не создан: $(jq -c '.message // .' <<<"$r" 2>/dev/null)"; return 1; }
     fi
-    r=$(rw_api PATCH /api/subscription-templates "$(jq -n --arg u "$uuid" --argjson j "$json" '{uuid: $u, templateJson: $j}')")
+    r=$(rw_api PATCH /api/subscription-templates "$(jq -c --arg u "$uuid" '{uuid: $u, templateJson: .}' <<<"$json")")
     jq -e '.response.uuid' >/dev/null <<<"$r" || { err "Шаблон не сохранён: $(jq -c '.message // .' <<<"$r" 2>/dev/null)"; return 1; }
     echo "$uuid"
 }
